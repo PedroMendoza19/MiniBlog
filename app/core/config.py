@@ -14,6 +14,11 @@ class Settings(BaseSettings):
     @field_validator("database_url")
     @classmethod
     def use_psycopg_driver(cls, value: str) -> str:
+        # Tolera lo que a veces se copia de Neon: psql 'postgresql://...' o la URL entre comillas.
+        value = value.strip()
+        if value.startswith("psql "):
+            value = value[len("psql "):].strip()
+        value = value.strip("'\"")
         # Neon/Render dan URLs "postgres://" o "postgresql://"; SQLAlchemy necesita saber el driver.
         for prefix in ("postgres://", "postgresql://"):
             if value.startswith(prefix):
