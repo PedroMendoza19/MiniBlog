@@ -1,9 +1,9 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
 
+from app.api.deps import DB, CurrentUser
 from app.api.v1.entries import repository
 from app.api.v1.entries.schemas import (
     EntryCreate,
@@ -15,14 +15,10 @@ from app.api.v1.entries.schemas import (
     StreakRead,
     TagMatch,
 )
-from app.core.db import get_db
-from app.core.security import require_admin
-from app.models import Difficulty
+from app.api.v1.users.repository import get_by_username
+from app.models import Difficulty, Entry, User
 
 router = APIRouter(prefix="/entries", tags=["entries"])
-
-DB = Annotated[Session, Depends(get_db)]
-Admin = Depends(require_admin)
 
 
 class EntryFilters:
@@ -35,12 +31,14 @@ class EntryFilters:
         tag_match: Annotated[TagMatch, Query(description="'any': alguno de los tags, 'all': todos")] = TagMatch.any,
         language: Annotated[str | None, Query(max_length=30)] = None,
         difficulty: Difficulty | None = None,
+        author: Annotated[str | None, Query(max_length=30, description="Nombre de usuario del autor")] = None,
     ):
         self.q = q
         self.tags = tags
         self.tag_match = tag_match
         self.language = language
         self.difficulty = difficulty
+        self.author = author
 
     def as_dict(self) -> dict:
         return vars(self)
@@ -55,6 +53,16 @@ def _not_found(slug: str) -> HTTPException:
 
 def _persistence_error() -> HTTPException:
     return HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Error al guardar en la base de datos")
+
+
+def _get_own_entry(db, slug: str, user: User) -> Entry:
+    try:
+        entry = repository.get_by_slug(db, slug)
+    except repository.EntryNotFound:
+        raise _not_found(slug)
+    if entry.author_id != user.id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="Solo el autor puede modificar esta entry")
+    return entry
 
 
 @router.get("", response_model=EntryPage, summary="Listar entries")
@@ -83,11 +91,19 @@ def random_entry(db: DB, filters: Filters):
 
 
 @router.get("/streak", response_model=StreakRead, summary="Racha de días seguidos aprendiendo")
-def streak(db: DB):
-    return repository.get_streak(db)
+def streak(
+    db: DB,
+    author: Annotated[str | None, Query(max_length=30, description="Racha de un usuario (si no, de todos)")] = None,
+):
+    if author is None:
+        return repository.get_streak(db)
+    user = get_by_username(db, author)
+    if user is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=f"No existe el usuario '{author}'")
+    return repository.get_streak(db, author_id=user.id)
 
 
-@router.get("/{slug}", response_model=EntryRead, response_model_exclude_none=False, summary="Ver una entry")
+@router.get("/{slug}", response_model=EntryRead, summary="Ver una entry")
 def get_entry(slug: str, db: DB):
     try:
         return repository.get_by_slug(db, slug)
@@ -95,38 +111,26 @@ def get_entry(slug: str, db: DB):
         raise _not_found(slug)
 
 
-@router.post(
-    "",
-    response_model=EntryRead,
-    status_code=status.HTTP_201_CREATED,
-    summary="Crear una entry",
-    dependencies=[Admin],
-)
-def create_entry(data: EntryCreate, db: DB):
+@router.post("", response_model=EntryRead, status_code=status.HTTP_201_CREATED, summary="Crear una entry")
+def create_entry(data: EntryCreate, db: DB, user: CurrentUser):
     try:
-        return repository.create_entry(db, data)
+        return repository.create_entry(db, data, author=user)
     except SQLAlchemyError:
         db.rollback()
         raise _persistence_error()
 
 
-@router.put("/{slug}", response_model=EntryRead, summary="Editar una entry", dependencies=[Admin])
-def update_entry(slug: str, data: EntryUpdate, db: DB):
+@router.put("/{slug}", response_model=EntryRead, summary="Editar una entry (solo el autor)")
+def update_entry(slug: str, data: EntryUpdate, db: DB, user: CurrentUser):
+    entry = _get_own_entry(db, slug, user)
     try:
-        return repository.update_entry(db, slug, data)
-    except repository.EntryNotFound:
-        raise _not_found(slug)
+        return repository.update_entry(db, entry, data)
     except SQLAlchemyError:
         db.rollback()
         raise _persistence_error()
 
 
-@router.delete(
-    "/{slug}", status_code=status.HTTP_204_NO_CONTENT, summary="Borrar una entry", dependencies=[Admin]
-)
-def delete_entry(slug: str, db: DB):
-    try:
-        repository.delete_entry(db, slug)
-    except repository.EntryNotFound:
-        raise _not_found(slug)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{slug}", status_code=status.HTTP_204_NO_CONTENT, summary="Borrar una entry (solo el autor)")
+def delete_entry(slug: str, db: DB, user: CurrentUser) -> None:
+    entry = _get_own_entry(db, slug, user)
+    repository.delete_entry(db, entry)

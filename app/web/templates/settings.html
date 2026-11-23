@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% from "_macros.html" import avatar %}
+{% block title %}Ajustes — til/{% endblock %}
+
+{% block content %}
+<div class="form-page">
+  <a class="back" href="/u/{{ current_user.username }}">← Volver a mi perfil</a>
+  <h1 class="form-page__title">Ajustes</h1>
+
+  <form class="entry-form card settings-form" id="profile-form" novalidate>
+    <div class="settings-form__head">
+      {{ avatar(current_user, "lg") }}
+      <div>
+        <h2>Perfil público</h2>
+        <p>@{{ current_user.username }} · {{ current_user.email }}</p>
+      </div>
+    </div>
+    <div class="field">
+      <label for="display_name">Nombre</label>
+      <input id="display_name" name="display_name" maxlength="60" value="{{ current_user.display_name or '' }}"
+             placeholder="{{ current_user.username }}">
+      <p class="field__error" data-error-for="display_name"></p>
+    </div>
+    <div class="field">
+      <label for="bio">Bio <span class="optional">hasta 280 caracteres</span></label>
+      <textarea id="bio" name="bio" rows="3" maxlength="280"
+                placeholder="Backend dev aprendiendo Rust. Fan de los tests.">{{ current_user.bio or '' }}</textarea>
+      <p class="field__error" data-error-for="bio"></p>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn--primary" type="submit">Guardar perfil</button>
+    </div>
+  </form>
+
+  <form class="entry-form card settings-form" id="password-form" novalidate>
+    <h2>Cambiar contraseña</h2>
+    <div class="field">
+      <label for="current_password">Contraseña actual</label>
+      <input id="current_password" name="current_password" type="password" autocomplete="current-password" required>
+      <p class="field__error" data-error-for="current_password"></p>
+    </div>
+    <div class="field">
+      <label for="new_password">Contraseña nueva</label>
+      <input id="new_password" name="new_password" type="password" autocomplete="new-password" required minlength="8">
+      <p class="field__error" data-error-for="new_password"></p>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn--primary" type="submit">Cambiar contraseña</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

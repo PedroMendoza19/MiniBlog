@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% from "_macros.html" import avatar, entry_card, stats_panel, pager %}
+{% block title %}{{ profile.name }} (@{{ profile.username }}) — til/{% endblock %}
+
+{% block content %}
+<section class="profile">
+  <div class="profile__card">
+    {{ avatar(profile, "xl") }}
+    <div class="profile__info">
+      <h1 class="profile__name">{{ profile.name }}</h1>
+      <p class="profile__handle">@{{ profile.username }} · desde {{ profile.created_at.date()|fecha }}</p>
+      {% if profile.bio %}
+        <p class="profile__bio">{{ profile.bio }}</p>
+      {% elif is_me %}
+        <p class="profile__bio profile__bio--empty">Todavía no escribiste nada sobre vos. <a href="/settings">Agregar una bio</a></p>
+      {% endif %}
+      {% if is_me %}<a class="btn profile__edit" href="/settings">Editar perfil</a>{% endif %}
+    </div>
+  </div>
+  {{ stats_panel(streak, activity, "Actividad", "/calendar?author=" ~ profile.username) }}
+</section>
+
+<h2 class="section-title">Entries <small>{{ total }}</small></h2>
+<section class="feed">
+  {% for entry in entries %}
+    {{ entry_card(entry, show_author=False) }}
+  {% else %}
+    <div class="empty card">
+      {% if is_me %}
+        <h3>Tu dev log está vacío</h3>
+        <p>¿Qué aprendiste hoy? Hasta lo más chico cuenta.</p>
+        <a class="btn btn--primary" href="/new">Escribir la primera entry</a>
+      {% else %}
+        <h3>{{ profile.name }} todavía no escribió nada</h3>
+        <p>Volvé en unos días.</p>
+      {% endif %}
+    </div>
+  {% endfor %}
+</section>
+
+{{ pager(page, pages, {}, "/u/" ~ profile.username) }}
+{% endblock %}

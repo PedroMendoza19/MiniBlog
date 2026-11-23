@@ -19,7 +19,7 @@ def test_query_url_helpers():
 
 
 def test_pages_render(client, make_entry):
-    assert "Tu dev log está vacío" in client.get("/").text
+    assert "Todavía no hay entries" in client.get("/").text
 
     entry = make_entry(title="Generators en Python", code_snippet="def gen():\n    yield 1",
                        reference_url="https://docs.python.org/3/")
@@ -85,3 +85,75 @@ def test_home_filters(client, make_entry):
     text = client.get("/", params={"tag": "sql"}).text
     assert "Entry de SQL" in text and "Entry de Python" not in text
     assert "1</strong> resultado" in text
+
+
+# ---------- páginas con usuarios ----------
+
+def test_pages_require_login_redirect(new_client):
+    anon = new_client()
+    for path in ["/new", "/settings"]:
+        res = anon.get(path, follow_redirects=False)
+        assert res.status_code == 303 and res.headers["location"].startswith("/login?next=")
+    assert "Entrar" in anon.get("/login").text
+    assert "Crear cuenta" in anon.get("/register").text
+
+
+def test_safe_next_blocks_open_redirects():
+    from app.web.router import safe_next
+
+    assert safe_next("/e/algo?x=1") == "/e/algo?x=1"
+    for bad in ["https://malo.com", "//malo.com", r"/\malo.com", None, ""]:
+        assert safe_next(bad) == "/"
+
+
+def test_logged_in_user_skips_login_page(client, user):
+    res = client.get("/login?next=/calendar", follow_redirects=False)
+    assert res.status_code == 303 and res.headers["location"] == "/calendar"
+
+
+def test_navbar_and_owner_controls(new_client, make_entry, client):
+    slug = make_entry()["slug"]
+
+    page = client.get(f"/e/{slug}").text
+    assert "data-delete" in page and f"/e/{slug}/edit" in page
+    assert "Cerrar sesión" in page and "Ada Lovelace" in page
+
+    anon = new_client()
+    page = anon.get(f"/e/{slug}").text
+    assert "data-delete" not in page and "Más de Ada Lovelace" in page
+    assert 'href="/register"' in page
+
+    other = new_client()
+    other.post("/api/v1/auth/register", json={"username": "grace", "email": "g@example.com", "password": "12345678x"})
+    assert other.get(f"/e/{slug}/edit").status_code == 403
+
+
+def test_profile_page(new_client, make_entry, client):
+    make_entry(title="Entry de Ada")
+    page = client.get("/u/ada")
+    assert page.status_code == 200
+    assert "Entry de Ada" in page.text and "Editar perfil" in page.text
+
+    anon_page = new_client().get("/u/ada").text
+    assert "Editar perfil" not in anon_page and "Entry de Ada" in anon_page
+    assert new_client().get("/u/nadie").status_code == 404
+
+
+def test_home_stats_are_personal_when_logged_in(new_client, make_entry, client):
+    make_entry()
+    assert "Tu actividad" in client.get("/").text
+    assert "Actividad de la comunidad" in new_client().get("/").text
+
+
+def test_calendar_by_author(new_client, make_entry, client):
+    make_entry(title="Entry de Ada")
+    other = new_client()
+    other.post("/api/v1/auth/register", json={"username": "grace", "email": "g@example.com", "password": "12345678x"})
+    other.post("/api/v1/entries", json={"title": "Entry de Grace", "content": "x"})
+
+    everyone = client.get("/calendar").text
+    assert "Entry de Ada" in everyone and "Entry de Grace" in everyone
+    only_grace = client.get("/calendar", params={"author": "grace"}).text
+    assert "Entry de Grace" in only_grace and "Entry de Ada" not in only_grace
+    assert "author=grace" in only_grace  # la navegación entre meses mantiene el filtro
+    assert client.get("/calendar", params={"author": "nadie"}).status_code == 404

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import byline %}
 {% block title %}{{ entry.title }} — til/{% endblock %}
 
 {% block content %}
@@ -12,6 +13,7 @@
       <span class="pill pill--{{ entry.difficulty.value }}"><i class="dot"></i>{{ difficulty_labels[entry.difficulty.value] }}</span>
     </div>
     <h1 class="post__title">{{ entry.title }}</h1>
+    <div class="post__author">{{ byline(entry.author) }}</div>
     {% if entry.tags %}
     <div class="post__tags">
       {% for t in entry.tags|sort(attribute='name') %}<a class="tag" href="{{ query_url({}, tag=t.name) }}">#{{ t.name }}</a>{% endfor %}
@@ -46,10 +48,14 @@
     <span class="post__updated">
       {% if entry.updated_at.replace(microsecond=0) != entry.created_at.replace(microsecond=0) %}Editada el {{ entry.updated_at.date()|fecha }}{% endif %}
     </span>
+    {% if is_owner %}
     <div class="post__actions">
       <a class="btn" href="/e/{{ entry.slug }}/edit">Editar</a>
       <button class="btn btn--danger" type="button" data-delete="{{ entry.slug }}">Borrar</button>
     </div>
+    {% elif entry.author %}
+    <a class="btn" href="/u/{{ entry.author.username }}">Más de {{ entry.author.name }} →</a>
+    {% endif %}
   </footer>
 </article>
 {% endblock %}

@@ -29,7 +29,7 @@ def test_duplicate_titles_get_unique_slugs(make_entry):
     assert make_entry(title="Git rebase!")["slug"] == "git-rebase-3"
 
 
-def test_validation_errors(client):
+def test_validation_errors(client, user):
     future = (date.today() + timedelta(days=1)).isoformat()
     cases = [
         {"title": "ab", "content": "x"},
@@ -120,7 +120,9 @@ def test_streak_endpoint_empty(client):
 
 def _add(db, days_ago: int, today: date):
     repository.create_entry(
-        db, EntryCreate(title=f"Entry {days_ago}", content="x", learned_on=today - timedelta(days=days_ago))
+        db,
+        EntryCreate(title=f"Entry {days_ago}", content="x", learned_on=today - timedelta(days=days_ago)),
+        author=None,
     )
 
 

@@ -1,0 +1,76 @@
+{% macro avatar(user, size="sm") -%}
+  <span class="avatar avatar--{{ size }}" style="--hue: {{ user.username|avatar_hue }}" aria-hidden="true">{{ user|initials }}</span>
+{%- endmacro %}
+
+{% macro byline(user) -%}
+  {% if user %}
+    <a class="byline" href="/u/{{ user.username }}">{{ avatar(user) }}<span>{{ user.name }}</span></a>
+  {% else %}
+    <span class="byline byline--anon"><span class="avatar avatar--sm" aria-hidden="true">?</span><span>Anónimo</span></span>
+  {% endif %}
+{%- endmacro %}
+
+{% macro entry_card(entry, show_author=True) -%}
+  <article class="entry-card">
+    <time class="entry-card__date" datetime="{{ entry.learned_on.isoformat() }}">
+      <span class="entry-card__day">{{ entry.learned_on.day }}</span>
+      <span class="entry-card__month">{{ months[entry.learned_on.month - 1] }}</span>
+      <span class="entry-card__year">{{ entry.learned_on.year }}</span>
+    </time>
+    <div class="entry-card__body">
+      {% if show_author %}<div class="entry-card__author">{{ byline(entry.author) }}</div>{% endif %}
+      <h2 class="entry-card__title"><a href="/e/{{ entry.slug }}">{{ entry.title }}</a></h2>
+      <p class="entry-card__excerpt">{{ entry.content|excerpt }}</p>
+      <div class="entry-card__meta">
+        {% if entry.language %}<span class="pill pill--lang">{{ entry.language }}</span>{% endif %}
+        <span class="pill pill--{{ entry.difficulty.value }}"><i class="dot"></i>{{ difficulty_labels[entry.difficulty.value] }}</span>
+        {% if entry.code_snippet %}<span class="pill pill--code" title="Incluye código">&lt;/&gt;</span>{% endif %}
+        {% for t in entry.tags|sort(attribute='name') %}<a class="tag" href="{{ query_url({}, tag=t.name) }}">#{{ t.name }}</a>{% endfor %}
+      </div>
+    </div>
+  </article>
+{%- endmacro %}
+
+{% macro stats_panel(streak, activity, title, calendar_url) -%}
+  <aside class="stats card">
+    <p class="stats__title">{{ title }}</p>
+    <div class="stats__row">
+      <div class="stat stat--fire {% if streak.current_streak %}is-on{% endif %}">
+        <span class="stat__value">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2s5 4.5 5 10a5 5 0 0 1-10 0c0-2 1-3.5 1-3.5S9 11 11 11c0-4 1-9 1-9z"/></svg>
+          {{ streak.current_streak }}
+        </span>
+        <span class="stat__label">{{ "día" if streak.current_streak == 1 else "días" }} de racha</span>
+      </div>
+      <div class="stat">
+        <span class="stat__value">{{ streak.longest_streak }}</span>
+        <span class="stat__label">récord</span>
+      </div>
+      <div class="stat">
+        <span class="stat__value">{{ streak.total_entries }}</span>
+        <span class="stat__label">entries</span>
+      </div>
+    </div>
+    <div class="heatmap" role="img" aria-label="Actividad de las últimas 20 semanas">
+      {% for day in activity %}
+        <span class="heatmap__cell l{{ day.level }}" title="{{ day.date|fecha }} · {{ day.count }} {{ 'entry' if day.count == 1 else 'entries' }}"></span>
+      {% endfor %}
+    </div>
+    <div class="heatmap__legend">
+      <a class="heatmap__link" href="{{ calendar_url }}">Ver calendario →</a>
+      <span class="heatmap__scale">menos
+        <i class="heatmap__cell l0"></i><i class="heatmap__cell l1"></i><i class="heatmap__cell l2"></i><i class="heatmap__cell l3"></i><i class="heatmap__cell l4"></i>
+        más</span>
+    </div>
+  </aside>
+{%- endmacro %}
+
+{% macro pager(page, pages, filters, base="/") -%}
+  {% if pages > 1 %}
+  <nav class="pager" aria-label="Paginación">
+    {% if page > 1 %}<a class="btn" href="{{ query_url(filters, base, page=page - 1) }}">← Más nuevas</a>{% else %}<span></span>{% endif %}
+    <span class="pager__info">Página {{ page }} de {{ pages }}</span>
+    {% if page < pages %}<a class="btn" href="{{ query_url(filters, base, page=page + 1) }}">Más viejas →</a>{% else %}<span></span>{% endif %}
+  </nav>
+  {% endif %}
+{%- endmacro %}

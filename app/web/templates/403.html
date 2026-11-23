@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Sin permiso — til/{% endblock %}
+
+{% block content %}
+<div class="empty empty--page card">
+  <p class="empty__code">403</p>
+  <h3>Esta entry no es tuya</h3>
+  <p>Solo quien la escribió puede editarla.</p>
+  <a class="btn btn--primary" href="/e/{{ entry.slug }}">Volver a la entry</a>
+</div>
+{% endblock %}
