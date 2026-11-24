@@ -23,52 +23,155 @@
     window.location.href = url;
   }
 
-  // ---------- Clave de admin ----------
-  // Si el server tiene ADMIN_KEY, las escrituras devuelven 401 sin la clave:
-  // la pedimos en un diálogo, la validamos, la guardamos y reintentamos.
-  const KEY_STORAGE = "admin-key";
-  const getKey = () => { try { return localStorage.getItem(KEY_STORAGE) || ""; } catch (e) { return ""; } };
-  const setKey = (k) => { try { k ? localStorage.setItem(KEY_STORAGE, k) : localStorage.removeItem(KEY_STORAGE); } catch (e) {} };
+  // ---------- Sesión ----------
+  // La sesión es una cookie httpOnly que setea el server: el JS no la toca.
+  // Si una llamada devuelve 401 (sesión vencida), mandamos a /login y volvemos acá.
+  function goToLogin() {
+    const next = window.location.pathname + window.location.search;
+    redirectWithFlash(`/login?next=${encodeURIComponent(next)}`, "Tu sesión venció, volvé a entrar");
+  }
 
-  function askKey() {
-    const dialog = $("#admin-dialog");
-    const input = $("#admin-key");
-    const error = $("#admin-error");
-    return new Promise((resolve) => {
-      error.textContent = "";
-      input.value = "";
-      const finish = (key) => { cleanup(); dialog.close(); resolve(key); };
-      const onSubmit = async (e) => {
-        e.preventDefault();
-        const key = input.value.trim();
-        if (!key) return;
-        const res = await fetch("/api/v1/admin/check", { headers: { "X-Admin-Key": key } });
-        if (res.ok) { setKey(key); finish(key); }
-        else { error.textContent = "Clave incorrecta"; input.select(); }
-      };
-      const onCancel = () => finish(null);
-      const cleanup = () => {
-        $("#admin-form").removeEventListener("submit", onSubmit);
-        $("#admin-cancel").removeEventListener("click", onCancel);
-        dialog.removeEventListener("cancel", onCancel);
-      };
-      $("#admin-form").addEventListener("submit", onSubmit);
-      $("#admin-cancel").addEventListener("click", onCancel);
-      dialog.addEventListener("cancel", onCancel);
-      dialog.showModal();
-      input.focus();
+  async function api(url, { method = "GET", json, form } = {}) {
+    const options = { method, headers: {} };
+    if (json !== undefined) {
+      options.headers["Content-Type"] = "application/json";
+      options.body = JSON.stringify(json);
+    } else if (form !== undefined) {
+      options.body = new URLSearchParams(form);
+    }
+    const res = await fetch(url, options);
+    const body = res.status === 204 ? {} : await res.json().catch(() => ({}));
+    return { res, body };
+  }
+
+  $$("[data-logout]").forEach((btn) =>
+    btn.addEventListener("click", async () => {
+      await api("/api/v1/auth/logout", { method: "POST" });
+      redirectWithFlash("/", "Sesión cerrada");
+    })
+  );
+
+  // Cerrar el menú de usuario al hacer click afuera o con Escape.
+  const userMenu = $(".user-menu");
+  if (userMenu) {
+    document.addEventListener("click", (e) => { if (!userMenu.contains(e.target)) userMenu.open = false; });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") userMenu.open = false; });
+  }
+
+  // ---------- Errores de formularios ----------
+  function clearErrors(form) {
+    $$(".field.has-error", form).forEach((f) => f.classList.remove("has-error"));
+    $$("[data-error-for]", form).forEach((p) => (p.textContent = ""));
+    const general = $("#form-error", form);
+    if (general) general.textContent = "";
+  }
+  function showError(form, field, message) {
+    const p = $(`[data-error-for="${field}"]`, form);
+    if (!p) return false;
+    p.textContent = message;
+    p.closest(".field").classList.add("has-error");
+    return true;
+  }
+  function humanize(err) {
+    const msg = err.msg.replace(/^Value error, /, "");
+    const map = {
+      string_too_short: `Muy corto (mínimo ${err.ctx?.min_length} caracteres)`,
+      string_too_long: `Muy largo (máximo ${err.ctx?.max_length} caracteres)`,
+      url_parsing: "No parece una URL válida (tiene que empezar con http:// o https://)",
+      url_scheme: "La URL tiene que empezar con http:// o https://",
+      missing: "Este campo es obligatorio",
+      value_error: msg.includes("email") ? "No parece un email válido" : msg,
+    };
+    return map[err.type] || msg;
+  }
+  /** Muestra los errores de la API en los campos. Devuelve true si pudo ubicarlos. */
+  function showApiErrors(form, res, body) {
+    // 422 de Pydantic: [{loc: ["body", "campo"], msg, type}, ...]
+    if (res.status === 422 && Array.isArray(body.detail)) {
+      let first = null;
+      body.detail.forEach((err) => {
+        const field = err.loc?.[err.loc.length - 1];
+        if (showError(form, field, humanize(err)) && !first) first = field;
+      });
+      if (first) form.elements[first]?.focus?.();
+      return Boolean(first);
+    }
+    // Errores propios: {detail: {field, msg}}
+    if (body.detail && typeof body.detail === "object" && body.detail.field) {
+      showError(form, body.detail.field, body.detail.msg);
+      form.elements[body.detail.field]?.focus?.();
+      return true;
+    }
+    return false;
+  }
+  function generalError(form, message) {
+    const general = $("#form-error", form);
+    if (general) general.textContent = message;
+    else toast(message, true);
+  }
+  function detailText(body, fallback) {
+    return typeof body.detail === "string" ? body.detail : fallback;
+  }
+
+  // ---------- Login / registro ----------
+  const authForm = $("#auth-form");
+  if (authForm) {
+    const isLogin = authForm.dataset.mode === "login";
+    const preview = $("#username-preview");
+    if (preview) {
+      authForm.elements.username.addEventListener("input", (e) => {
+        e.target.value = e.target.value.toLowerCase().replace(/\s/g, "");
+        preview.textContent = e.target.value || "tu_usuario";
+      });
+    }
+    authForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearErrors(authForm);
+      const data = Object.fromEntries(new FormData(authForm));
+      const submit = $('button[type="submit"]', authForm);
+      submit.disabled = true;
+      try {
+        const { res, body } = isLogin
+          ? await api("/api/v1/auth/login", { method: "POST", form: { username: data.username, password: data.password } })
+          : await api("/api/v1/auth/register", {
+              method: "POST",
+              json: { ...data, display_name: data.display_name || null },
+            });
+        if (res.ok) {
+          const name = body.user?.display_name || body.user?.username;
+          redirectWithFlash(authForm.dataset.next || "/", isLogin ? `¡Hola de nuevo, ${name}!` : `¡Bienvenido, ${name}!`);
+          return;
+        }
+        if (!showApiErrors(authForm, res, body)) generalError(authForm, detailText(body, "Algo salió mal"));
+      } catch (err) {
+        generalError(authForm, "No se pudo conectar con el servidor");
+      }
+      submit.disabled = false;
     });
   }
 
-  async function apiFetch(url, options = {}) {
-    const send = () => fetch(url, { ...options, headers: { ...(options.headers || {}), "X-Admin-Key": getKey() } });
-    let res = await send();
-    if (res.status === 401) {
-      setKey("");
-      if (await askKey()) res = await send();
-    }
-    return res;
-  }
+  // ---------- Ajustes ----------
+  const profileForm = $("#profile-form");
+  profileForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    clearErrors(profileForm);
+    const data = Object.fromEntries(new FormData(profileForm));
+    const { res, body } = await api("/api/v1/users/me", { method: "PATCH", json: data });
+    if (res.ok) return redirectWithFlash(window.location.pathname, "Perfil actualizado");
+    if (res.status === 401) return goToLogin();
+    if (!showApiErrors(profileForm, res, body)) toast(detailText(body, "No se pudo guardar"), true);
+  });
+
+  const passwordForm = $("#password-form");
+  passwordForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    clearErrors(passwordForm);
+    const data = Object.fromEntries(new FormData(passwordForm));
+    const { res, body } = await api("/api/v1/users/me/password", { method: "PUT", json: data });
+    if (res.ok) { passwordForm.reset(); return toast("Contraseña actualizada"); }
+    if (res.status === 401) return goToLogin();
+    if (!showApiErrors(passwordForm, res, body)) toast(detailText(body, "No se pudo cambiar"), true);
+  });
 
   // ---------- Tema claro / oscuro ----------
   $("#theme-toggle")?.addEventListener("click", () => {
@@ -80,19 +183,19 @@
     try { localStorage.setItem("theme", root.dataset.theme); } catch (e) {}
   });
 
-  // ---------- "/" enfoca el buscador ----------
+  // ---------- Atajos de teclado ----------
+  const typing = () => /input|textarea|select/i.test(document.activeElement.tagName);
   const search = $("#search");
   document.addEventListener("keydown", (e) => {
-    if (e.key === "/" && search && !/input|textarea|select/i.test(document.activeElement.tagName)) {
+    if (e.key === "/" && search && !typing()) {
       e.preventDefault();
       search.focus();
       search.select();
     }
   });
-
-  // ---------- Flechas para cambiar de mes en el calendario ----------
+  // Flechas para cambiar de mes en el calendario
   document.addEventListener("keydown", (e) => {
-    if (e.altKey || e.ctrlKey || e.metaKey || /input|textarea|select/i.test(document.activeElement.tagName)) return;
+    if (e.altKey || e.ctrlKey || e.metaKey || typing()) return;
     const link = $(`[data-hotkey="${e.key}"]`);
     if (link) window.location.href = link.href;
   });
@@ -123,13 +226,15 @@
     btn.addEventListener("click", async () => {
       if (!confirm("¿Borrar esta entry? No se puede deshacer.")) return;
       btn.disabled = true;
-      const res = await apiFetch(`/api/v1/entries/${encodeURIComponent(btn.dataset.delete)}`, { method: "DELETE" });
-      if (res.ok) redirectWithFlash("/", "Entry borrada");
-      else { btn.disabled = false; toast(res.status === 401 ? "Necesitás la clave de admin" : "No se pudo borrar", true); }
+      const { res, body } = await api(`/api/v1/entries/${encodeURIComponent(btn.dataset.delete)}`, { method: "DELETE" });
+      if (res.ok) return redirectWithFlash("/", "Entry borrada");
+      if (res.status === 401) return goToLogin();
+      btn.disabled = false;
+      toast(detailText(body, "No se pudo borrar"), true);
     });
   });
 
-  // ---------- Formulario ----------
+  // ---------- Formulario de entry ----------
   const form = $("#entry-form");
   if (!form) return;
 
@@ -186,33 +291,10 @@
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) form.requestSubmit();
   });
 
-  function clearErrors() {
-    $$(".field.has-error", form).forEach((f) => f.classList.remove("has-error"));
-    $$("[data-error-for]", form).forEach((p) => (p.textContent = ""));
-  }
-  function showError(field, message) {
-    const p = $(`[data-error-for="${field}"]`, form);
-    if (!p) return false;
-    p.textContent = message;
-    p.closest(".field").classList.add("has-error");
-    return true;
-  }
-  function humanize(err) {
-    const msg = err.msg.replace(/^Value error, /, "");
-    const map = {
-      string_too_short: `Muy corto (mínimo ${err.ctx?.min_length} caracteres)`,
-      string_too_long: `Muy largo (máximo ${err.ctx?.max_length} caracteres)`,
-      url_parsing: "No parece una URL válida (tiene que empezar con http:// o https://)",
-      url_scheme: "La URL tiene que empezar con http:// o https://",
-      missing: "Este campo es obligatorio",
-    };
-    return map[err.type] || msg;
-  }
-
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (tagText.value.trim()) addTag(tagText.value);
-    clearErrors();
+    clearErrors(form);
 
     const data = Object.fromEntries(new FormData(form));
     const payload = {
@@ -229,27 +311,17 @@
     const submit = $('button[type="submit"]', form);
     submit.disabled = true;
     try {
-      const res = await apiFetch(form.dataset.action, {
-        method: form.dataset.method,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const body = await res.json().catch(() => ({}));
+      const { res, body } = await api(form.dataset.action, { method: form.dataset.method, json: payload });
       if (res.ok) {
         redirectWithFlash(`/e/${body.slug}`, form.dataset.method === "POST" ? "¡Entry publicada!" : "Cambios guardados");
         return;
       }
-      if (res.status === 422 && Array.isArray(body.detail)) {
-        let firstField = null;
-        body.detail.forEach((err) => {
-          const field = err.loc?.[1];
-          if (showError(field, humanize(err)) && !firstField) firstField = field;
-        });
-        if (firstField) (form.elements[firstField] || tagText)?.focus?.();
-        toast("Revisá los campos marcados", true);
-      } else {
-        toast(body.detail || "Algo salió mal", true);
-      }
+      if (res.status === 401) {
+        // No redirigimos para no perder lo escrito: que entre en otra pestaña y vuelva a publicar.
+        window.open("/login", "_blank");
+        toast("Tu sesión venció. Entrá en la pestaña nueva y volvé a publicar", true);
+      } else if (showApiErrors(form, res, body)) toast("Revisá los campos marcados", true);
+      else toast(detailText(body, "Algo salió mal"), true);
     } catch (err) {
       toast("No se pudo conectar con el servidor", true);
     }

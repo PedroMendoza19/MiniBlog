@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.api.v1.entries.schemas import EntryCreate, EntryUpdate, SortField, SortOrder, StreakRead, TagMatch
 from app.core.slug import slugify
-from app.models import Difficulty, Entry, Tag, entry_tags
+from app.models import Difficulty, Entry, Tag, User, entry_tags
 
 
 class EntryNotFound(Exception):
@@ -55,8 +55,11 @@ def _filtered_query(
     tag_match: TagMatch = TagMatch.any,
     language: str | None = None,
     difficulty: Difficulty | None = None,
+    author: str | None = None,
 ) -> Select:
     stmt = select(Entry)
+    if author and author.strip():
+        stmt = stmt.join(User, User.id == Entry.author_id).where(User.username == author.strip().lower())
     if q and q.strip():
         pattern = f"%{q.strip()}%"
         stmt = stmt.where(Entry.title.ilike(pattern) | Entry.content.ilike(pattern))
@@ -114,8 +117,8 @@ def get_random(db: Session, **filters) -> Entry:
     return entry
 
 
-def create_entry(db: Session, data: EntryCreate) -> Entry:
-    entry = Entry(slug=_unique_slug(db, data.title))
+def create_entry(db: Session, data: EntryCreate, author: User | None) -> Entry:
+    entry = Entry(slug=_unique_slug(db, data.title), author=author)
     _apply_payload(db, entry, data)
     db.add(entry)
     db.commit()
@@ -123,25 +126,29 @@ def create_entry(db: Session, data: EntryCreate) -> Entry:
     return entry
 
 
-def update_entry(db: Session, slug: str, data: EntryUpdate) -> Entry:
+def update_entry(db: Session, entry: Entry, data: EntryUpdate) -> Entry:
     # El slug no cambia al editar: así los links compartidos siguen funcionando.
-    entry = get_by_slug(db, slug)
     _apply_payload(db, entry, data)
     db.commit()
     db.refresh(entry)
     return entry
 
 
-def delete_entry(db: Session, slug: str) -> None:
-    entry = get_by_slug(db, slug)
+def delete_entry(db: Session, entry: Entry) -> None:
     db.delete(entry)
     db.commit()
 
 
-def get_streak(db: Session, today: date | None = None) -> StreakRead:
+def get_streak(db: Session, today: date | None = None, author_id: int | None = None) -> StreakRead:
+    """Racha de un usuario (author_id) o de todo el sitio (None)."""
     today = today or date.today()
-    days = list(db.scalars(select(Entry.learned_on).distinct().order_by(Entry.learned_on.desc())))
-    total = db.scalar(select(func.count(Entry.id))) or 0
+    days_q = select(Entry.learned_on).distinct().order_by(Entry.learned_on.desc())
+    total_q = select(func.count(Entry.id))
+    if author_id is not None:
+        days_q = days_q.where(Entry.author_id == author_id)
+        total_q = total_q.where(Entry.author_id == author_id)
+    days = list(db.scalars(days_q))
+    total = db.scalar(total_q) or 0
     if not days:
         return StreakRead(current_streak=0, longest_streak=0, total_entries=0, active_days=0, last_entry_on=None)
 

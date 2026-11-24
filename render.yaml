@@ -18,5 +18,6 @@ services:
       # Se cargan a mano en el dashboard de Render (no se guardan en el repo).
       - key: DATABASE_URL
         sync: false
-      - key: ADMIN_KEY
-        sync: false
+      # Firma de los JWT: si cambia, se cierran todas las sesiones.
+      - key: SECRET_KEY
+        generateValue: true

@@ -3,6 +3,7 @@ from enum import Enum
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 
+from app.api.v1.users.schemas import AuthorRead
 from app.models.entry import Difficulty
 
 
@@ -86,6 +87,7 @@ class EntryRead(BaseModel):
     created_at: datetime
     updated_at: datetime
     tags: list[str]
+    author: AuthorRead | None
 
     @field_validator("tags", mode="before")
     @classmethod

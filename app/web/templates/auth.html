@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}{{ "Entrar" if mode == "login" else "Crear cuenta" }} — til/{% endblock %}
+
+{% block content %}
+{% set is_login = mode == "login" %}
+<div class="auth">
+  <div class="auth__intro">
+    <a class="logo logo--lg" href="/"><span class="logo__mark">til</span><span class="logo__slash">/</span></a>
+    {% if is_login %}
+      <h1>Bienvenido de vuelta</h1>
+      <p>Entrá para seguir sumando a tu racha.</p>
+    {% else %}
+      <h1>Empezá tu dev log</h1>
+      <p>Una nota por día sobre lo que aprendés programando. Tu perfil, tu racha, tu calendario.</p>
+    {% endif %}
+  </div>
+
+  <form class="auth__form card" id="auth-form" novalidate data-mode="{{ mode }}" data-next="{{ next }}">
+    {% if is_login %}
+      <div class="field">
+        <label for="username">Usuario o email</label>
+        <input id="username" name="username" autocomplete="username" required autofocus>
+        <p class="field__error" data-error-for="username"></p>
+      </div>
+      <div class="field">
+        <label for="password">Contraseña</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <p class="field__error" data-error-for="password"></p>
+      </div>
+    {% else %}
+      <div class="field">
+        <label for="username">Nombre de usuario</label>
+        <div class="input-prefix"><span>@</span>
+          <input id="username" name="username" autocomplete="username" required autofocus
+                 minlength="3" maxlength="30" pattern="[a-z0-9_]+" placeholder="ada_lovelace" spellcheck="false">
+        </div>
+        <p class="field__hint">Minúsculas, números y _. Va a ser tu URL: /u/<span id="username-preview">tu_usuario</span></p>
+        <p class="field__error" data-error-for="username"></p>
+      </div>
+      <div class="field">
+        <label for="display_name">Nombre <span class="optional">opcional</span></label>
+        <input id="display_name" name="display_name" maxlength="60" autocomplete="name" placeholder="Ada Lovelace">
+        <p class="field__error" data-error-for="display_name"></p>
+      </div>
+      <div class="field">
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email" autocomplete="email" required placeholder="ada@example.com">
+        <p class="field__error" data-error-for="email"></p>
+      </div>
+      <div class="field">
+        <label for="password">Contraseña</label>
+        <input id="password" name="password" type="password" autocomplete="new-password" required minlength="8">
+        <p class="field__hint">Mínimo 8 caracteres.</p>
+        <p class="field__error" data-error-for="password"></p>
+      </div>
+    {% endif %}
+
+    <p class="form-error" id="form-error" role="alert"></p>
+    <button class="btn btn--primary btn--block" type="submit">{{ "Entrar" if is_login else "Crear cuenta" }}</button>
+
+    <p class="auth__switch">
+      {% if is_login %}
+        ¿No tenés cuenta? <a href="/register{% if next != '/' %}?next={{ next|urlencode }}{% endif %}">Crear una</a>
+      {% else %}
+        ¿Ya tenés cuenta? <a href="/login{% if next != '/' %}?next={{ next|urlencode }}{% endif %}">Entrar</a>
+      {% endif %}
+    </p>
+  </form>
+</div>
+{% endblock %}

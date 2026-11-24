@@ -1,9 +1,14 @@
-"""Carga entries de ejemplo para ver el front con contenido.
+"""Carga usuarios y entries de ejemplo para ver el front con contenido.
 
-Uso:  python -m scripts.seed          (agrega solo si la base está vacía)
-      python -m scripts.seed --reset  (borra todo y vuelve a cargar)
+Uso:  python -m scripts.seed          (agrega solo si no hay entries)
+      python -m scripts.seed --reset  (borra todas las entries y vuelve a cargar)
+
+Crea dos usuarios de ejemplo (si no existen). La contraseña sale de la variable
+SEED_PASSWORD; si no está, se genera una al azar y se muestra al final.
 """
 
+import os
+import secrets
 import sys
 from datetime import date, timedelta
 
@@ -12,8 +17,20 @@ from sqlalchemy import func, select
 from app import models  # noqa: F401
 from app.api.v1.entries.repository import create_entry
 from app.api.v1.entries.schemas import EntryCreate
-from app.core.db import Base, SessionLocal, engine
+from app.api.v1.users.repository import create_user, get_by_username
+from app.api.v1.users.schemas import UserCreate
+from app.core.db import SessionLocal, engine
+from app.core.migrate import run_migrations
 from app.models import Entry
+
+DEMO_USERS = [
+    dict(username="demo", display_name="Dev Demo", email="demo@example.com",
+         bio="Cuenta de ejemplo: un poco de todo, sobre todo Python y SQL."),
+    dict(username="sofi_codes", display_name="Sofi", email="sofi@example.com",
+         bio="Frontend que se está animando al backend."),
+]
+# Qué usuario escribe cada entry de SAMPLES (por índice).
+FRONTEND_TITLES = ("structuredClone", "CSS:", "git commit")
 
 today = date.today()
 
@@ -124,8 +141,21 @@ SAMPLES = [
 ]
 
 
+def _get_or_create_users(db, password: str) -> dict:
+    users = {}
+    for data in DEMO_USERS:
+        user = get_by_username(db, data["username"])
+        if user is None:
+            user = create_user(db, UserCreate(password=password, **{k: v for k, v in data.items() if k != "bio"}))
+            user.bio = data["bio"]
+            db.commit()
+        users[data["username"]] = user
+    return users
+
+
 def main() -> None:
-    Base.metadata.create_all(bind=engine)
+    run_migrations(engine)
+    password = os.environ.get("SEED_PASSWORD") or secrets.token_urlsafe(10)
     with SessionLocal() as db:
         if "--reset" in sys.argv:
             for entry in db.scalars(select(Entry)):
@@ -134,11 +164,16 @@ def main() -> None:
         elif db.scalar(select(func.count(Entry.id))):
             print("La base ya tiene entries; usá --reset para recargar.")
             return
+        users = _get_or_create_users(db, password)
         for sample in SAMPLES:
             data = dict(sample)
             data["learned_on"] = today - timedelta(days=data.pop("days_ago"))
-            create_entry(db, EntryCreate(**data))
+            author = users["sofi_codes"] if data["title"].startswith(FRONTEND_TITLES) else users["demo"]
+            create_entry(db, EntryCreate(**data), author=author)
         print(f"Listo: {len(SAMPLES)} entries cargadas.")
+        print(f"Usuarios de ejemplo: {', '.join(users)}")
+        if "SEED_PASSWORD" not in os.environ:
+            print(f"Contraseña (si se crearon recién): {password}")
 
 
 if __name__ == "__main__":

@@ -1,11 +1,15 @@
 import enum
 from datetime import date, datetime, timezone
+from typing import TYPE_CHECKING
 
 from sqlalchemy import Column, Date, DateTime, Enum, ForeignKey, String, Table, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base
 from app.models.tag import Tag
+
+if TYPE_CHECKING:
+    from app.models.user import User
 
 
 def utcnow() -> datetime:
@@ -41,4 +45,11 @@ class Entry(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
+    # Nullable solo por las entries creadas antes de que existieran usuarios
+    # (ver scripts/claim_entries.py). Toda entry nueva tiene autor.
+    author_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, default=None
+    )
+
     tags: Mapped[list[Tag]] = relationship(secondary=entry_tags, back_populates="entries", lazy="selectin")
+    author: Mapped["User | None"] = relationship(back_populates="entries", lazy="joined")
