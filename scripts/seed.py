@@ -1,7 +1,7 @@
 """Carga usuarios y entries de ejemplo para ver el front con contenido.
 
-Uso:  python -m scripts.seed          (agrega solo si no hay entries)
-      python -m scripts.seed --reset  (borra todas las entries y vuelve a cargar)
+Uso:  python -m scripts.seed          (agrega si los usuarios de ejemplo no tienen entries)
+      python -m scripts.seed --reset  (borra solo las entries de ejemplo y las vuelve a cargar)
 
 Crea dos usuarios de ejemplo (si no existen). La contraseña sale de la variable
 SEED_PASSWORD; si no está, se genera una al azar y se muestra al final.
@@ -157,14 +157,16 @@ def main() -> None:
     run_migrations(engine)
     password = os.environ.get("SEED_PASSWORD") or secrets.token_urlsafe(10)
     with SessionLocal() as db:
+        users = _get_or_create_users(db, password)
+        # Solo se miran (y borran) las entries de los usuarios de ejemplo: las de usuarios reales no se tocan.
+        demo_entries = select(Entry).where(Entry.author_id.in_([u.id for u in users.values()]))
         if "--reset" in sys.argv:
-            for entry in db.scalars(select(Entry)):
+            for entry in db.scalars(demo_entries).unique():
                 db.delete(entry)
             db.commit()
-        elif db.scalar(select(func.count(Entry.id))):
-            print("La base ya tiene entries; usá --reset para recargar.")
+        elif db.scalar(select(func.count()).select_from(demo_entries.subquery())):
+            print("Los usuarios de ejemplo ya tienen entries; usá --reset para recargarlas.")
             return
-        users = _get_or_create_users(db, password)
         for sample in SAMPLES:
             data = dict(sample)
             data["learned_on"] = today - timedelta(days=data.pop("days_ago"))
