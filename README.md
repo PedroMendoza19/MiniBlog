@@ -77,6 +77,27 @@ $env:TEST_DATABASE_URL="postgresql://user@localhost/devlog_test"; pytest   # con
 - **Permisos:** leer es público; crear requiere sesión; editar y borrar, ser el autor.
 - Las contraseñas se guardan con **argon2**.
 
+## Deploy en AWS (EC2 + Postgres en la misma instancia)
+
+Dos entornos en la misma EC2 (Amazon Linux 2023), cada uno con su rama, base, `SECRET_KEY` y puerto:
+
+| Entorno | Dominio | Rama | Puerto | Base |
+|---|---|---|---|---|
+| prod | `til.com.ar` (+ `www`) | `main` | 8000 | `devlog_prod` |
+| dev | `dev.til.com.ar` | `feature/devlog` | 8001 | `devlog_dev` |
+
+Los scripts están en `deploy/aws/`:
+
+```bash
+sudo bash setup.sh prod til.com.ar           # instala todo y levanta el entorno (se puede repetir)
+sudo bash setup.sh dev dev.til.com.ar
+sudo bash https.sh til.com.ar tu@email       # certificado de Let's Encrypt (cuando el DNS ya apunte)
+sudo bash update.sh dev                      # baja lo último de la rama y reinicia
+```
+
+DNS: `deploy/aws/cloudflare-dns.txt` se importa en Cloudflare (reemplazando la IP).
+Para mudar los datos de otra base: `SOURCE_DATABASE_URL=... python -m scripts.copy_db` (el destino es `DATABASE_URL`).
+
 ## Deploy (Render + Neon)
 
 La app se publica en [Render](https://render.com) (plan free) y guarda los datos en Postgres de [Neon](https://neon.tech). La configuración de referencia está en `render.yaml`.

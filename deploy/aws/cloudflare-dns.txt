@@ -1,0 +1,15 @@
+;; Registros DNS de til.com.ar para importar en Cloudflare
+;; (DNS -> Records -> Import and Export -> Import).
+;;
+;; ANTES DE IMPORTAR: reemplazá IP_DE_LA_INSTANCIA (son 2) por la Elastic IP de la EC2.
+;;
+;; til.com.ar       -> producción (rama main)
+;; www.til.com.ar   -> redirige a producción
+;; dev.til.com.ar   -> pruebas (rama feature/devlog)
+;;
+;; TTL 1 = "Auto" en Cloudflare. Se importan sin proxy (nube gris) para que el
+;; certificado de Let's Encrypt salga sin problemas; después se puede activar.
+
+til.com.ar.	1	IN	A	IP_DE_LA_INSTANCIA ; cf_tags=cf-proxied:false
+www.til.com.ar.	1	IN	CNAME	til.com.ar. ; cf_tags=cf-proxied:false
+dev.til.com.ar.	1	IN	A	IP_DE_LA_INSTANCIA ; cf_tags=cf-proxied:false
