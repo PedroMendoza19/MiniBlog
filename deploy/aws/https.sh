@@ -2,11 +2,12 @@
 # Saca el certificado HTTPS gratis (Let's Encrypt) y deja programada la renovación.
 # Correlo cuando el dominio (y www) ya apunten a la IP de la instancia.
 #
-# Uso:  sudo bash https.sh tudominio.com tu@email.com
+# Uso:  sudo bash https.sh tudominio.com [tu@email.com]
+#       (sin email funciona igual, pero Let's Encrypt no te avisa si un certificado está por vencer)
 set -euo pipefail
 
-DOMAIN="${1:?Uso: sudo bash https.sh tudominio.com tu@email.com}"
-EMAIL="${2:?Falta el email (para los avisos de vencimiento del certificado)}"
+DOMAIN="${1:?Uso: sudo bash https.sh tudominio.com [tu@email.com]}"
+EMAIL="${2:-}"
 [ "$(id -u)" = 0 ] || { echo "Corré el script con sudo."; exit 1; }
 
 PYTHON=$(command -v python3.12 || command -v python3.11 || command -v python3)
@@ -21,7 +22,8 @@ fi
 DOMAINS=(-d "$DOMAIN")
 if getent hosts "www.$DOMAIN" >/dev/null; then DOMAINS+=(-d "www.$DOMAIN"); fi
 
-certbot --nginx "${DOMAINS[@]}" --non-interactive --agree-tos -m "$EMAIL" --redirect
+if [ -n "$EMAIL" ]; then CONTACT=(-m "$EMAIL"); else CONTACT=(--register-unsafely-without-email); fi
+certbot --nginx "${DOMAINS[@]}" --non-interactive --agree-tos "${CONTACT[@]}" --redirect
 
 # Renovación automática dos veces por día (certbot solo renueva si faltan < 30 días).
 cat > /etc/systemd/system/certbot-renew.service <<'EOF'

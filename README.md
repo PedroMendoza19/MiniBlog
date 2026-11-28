@@ -4,12 +4,16 @@ Un mini blog multiusuario de **"Today I Learned"**: notas cortas de cosas que va
 
 API REST con FastAPI + un front server-side simple (Jinja2, sin frameworks de JS), inspirado en la estructura de [cgldev/fastapi-miniblog](https://github.com/cgldev/fastapi-miniblog).
 
+- **Producción:** https://til.com.ar
+- **Pruebas:** https://dev.til.com.ar
+
 ## Stack
 
 - Python 3.10+
 - FastAPI · Pydantic v2 · SQLAlchemy 2 · Alembic
 - Autenticación con JWT (PyJWT) y contraseñas con argon2 (pwdlib)
-- SQLite (desarrollo) / PostgreSQL en Neon (producción)
+- SQLite (desarrollo local) / PostgreSQL 16 (servidor)
+- AWS EC2 (Amazon Linux 2023) + nginx + Let's Encrypt · DNS en Cloudflare
 - Jinja2 + CSS propio + highlight.js (front)
 - pytest
 
@@ -39,7 +43,13 @@ app/
     └── static/              # style.css, app.js
 scripts/
 ├── seed.py                  # usuarios y entries de ejemplo
-└── claim_entries.py         # asigna un autor a entries viejas
+├── claim_entries.py         # asigna un autor a entries viejas
+└── copy_db.py               # copia todos los datos de una base a otra
+deploy/aws/
+├── setup.sh                 # prepara la instancia y un entorno (prod o dev)
+├── https.sh                 # certificado HTTPS + renovación automática
+├── update.sh                # actualiza un entorno con lo último de su rama
+└── cloudflare-dns.txt       # registros DNS para importar en Cloudflare
 tests/                       # pytest
 ```
 
@@ -52,6 +62,7 @@ pip install -r requirements-dev.txt
 copy .env.example .env          # opcional
 
 python -m scripts.seed          # opcional: 2 usuarios y 10 entries de ejemplo
+                                #   (--reset recarga solo las de ejemplo)
 fastapi dev app/main.py
 ```
 
@@ -77,32 +88,74 @@ $env:TEST_DATABASE_URL="postgresql://user@localhost/devlog_test"; pytest   # con
 - **Permisos:** leer es público; crear requiere sesión; editar y borrar, ser el autor.
 - Las contraseñas se guardan con **argon2**.
 
-## Deploy en AWS (EC2 + Postgres en la misma instancia)
+## Deploy en AWS
 
-Dos entornos en la misma EC2 (Amazon Linux 2023), cada uno con su rama, base, `SECRET_KEY` y puerto:
+Todo corre en una sola EC2 (Amazon Linux 2023, IP fija `18.191.40.29`) con Postgres en la misma instancia. Hay dos entornos independientes, cada uno con su rama, base de datos, `SECRET_KEY` y servicio:
 
-| Entorno | Dominio | Rama | Puerto | Base |
-|---|---|---|---|---|
-| prod | `til.com.ar` (+ `www`) | `main` | 8000 | `devlog_prod` |
-| dev | `dev.til.com.ar` | `feature/devlog` | 8001 | `devlog_dev` |
+| Entorno | URL | Rama | Servicio | Puerto | Base | Carpeta |
+|---|---|---|---|---|---|---|
+| prod | https://til.com.ar (+ `www`) | `main` | `devlog-prod` | 8000 | `devlog_prod` | `/opt/devlog-prod` |
+| dev | https://dev.til.com.ar | `feature/devlog` | `devlog-dev` | 8001 | `devlog_dev` | `/opt/devlog-dev` |
 
-Los scripts están en `deploy/aws/`:
-
-```bash
-sudo bash setup.sh prod til.com.ar           # instala todo y levanta el entorno (se puede repetir)
-sudo bash setup.sh dev dev.til.com.ar
-sudo bash https.sh til.com.ar tu@email       # certificado de Let's Encrypt (cuando el DNS ya apunte)
-sudo bash update.sh dev                      # baja lo último de la rama y reinicia
+```
+Internet ─► Cloudflare (DNS) ─► EC2 :443 nginx ─┬─► til.com.ar      ─► uvicorn :8000 ─► devlog_prod ┐
+                                                └─► dev.til.com.ar  ─► uvicorn :8001 ─► devlog_dev  ┴─ Postgres
 ```
 
-DNS: `deploy/aws/cloudflare-dns.txt` se importa en Cloudflare (reemplazando la IP).
-Para mudar los datos de otra base: `SOURCE_DATABASE_URL=... python -m scripts.copy_db` (el destino es `DATABASE_URL`).
+### Flujo de trabajo
 
-## Deploy (Render + Neon)
+1. Los cambios se hacen en `feature/devlog` y se suben a GitHub.
+2. Se actualiza dev y se prueba en https://dev.til.com.ar:
+   ```bash
+   sudo bash /opt/devlog-dev/deploy/aws/update.sh dev
+   ```
+3. Si anda, se mergea `feature/devlog` a `main` y se actualiza prod:
+   ```bash
+   sudo bash /opt/devlog-prod/deploy/aws/update.sh prod
+   ```
 
-La app se publica en [Render](https://render.com) (plan free) y guarda los datos en Postgres de [Neon](https://neon.tech). La configuración de referencia está en `render.yaml`.
+El deploy no es automático: hay que correr `update.sh`. Las migraciones se aplican solas al reiniciar.
 
-Variables de entorno en Render:
+### Armar la instancia desde cero
+
+Requisitos en AWS: una Elastic IP asociada y el Security Group con los puertos 80 y 443 abiertos (y 22 solo para tu IP).
+
+1. **DNS:** importar `deploy/aws/cloudflare-dns.txt` en Cloudflare (*DNS → Records → Import and Export*), con la IP de la instancia y sin proxy.
+2. **Entornos** (por SSH, como `ec2-user`):
+   ```bash
+   curl -fsSLO https://raw.githubusercontent.com/PedroMendoza19/MiniBlog/main/deploy/aws/setup.sh
+   curl -fsSLO https://raw.githubusercontent.com/PedroMendoza19/MiniBlog/main/deploy/aws/https.sh
+   sudo bash setup.sh prod til.com.ar
+   sudo bash setup.sh dev dev.til.com.ar
+   ```
+   Instala Python, Postgres, nginx y 1 GB de swap; crea la base, el `.env` (con contraseña y `SECRET_KEY` generadas) y el servicio. Se puede volver a correr sin perder nada.
+3. **HTTPS** (cuando el DNS ya apunte a la instancia):
+   ```bash
+   sudo bash https.sh til.com.ar [email]
+   sudo bash https.sh dev.til.com.ar [email]
+   ```
+   Saca los certificados de Let's Encrypt, redirige `http` a `https` y deja un timer (`certbot-renew.timer`) que los renueva solos. Con email, Let's Encrypt avisa si alguno está por vencer.
+4. **Datos:**
+   ```bash
+   # prod: copiar desde otra base (por ejemplo, la de Neon)
+   cd /opt/devlog-prod && sudo -u devlog env SOURCE_DATABASE_URL='postgresql://...' .venv/bin/python -m scripts.copy_db
+   # dev: datos de ejemplo
+   cd /opt/devlog-dev && sudo -u devlog .venv/bin/python -m scripts.seed
+   ```
+
+### Comandos útiles en la instancia
+
+```bash
+systemctl status devlog-prod devlog-dev          # estado de los servicios
+sudo journalctl -u devlog-dev -n 50 -f           # logs de la app
+sudo -u postgres psql devlog_prod                # consola de la base
+sudo cat /opt/devlog-prod/.env                   # DATABASE_URL y SECRET_KEY del entorno
+systemctl list-timers certbot-renew.timer        # próxima renovación de certificados
+```
+
+## Deploy anterior (Render + Neon)
+
+Antes de AWS la app estaba en [Render](https://render.com) (plan free) con la base en [Neon](https://neon.tech). Queda `render.yaml` como referencia. Variables que usaba:
 
 | Variable | Valor |
 |---|---|
@@ -110,22 +163,6 @@ Variables de entorno en Render:
 | `SECRET_KEY` | Clave larga y secreta para firmar los JWT. Si cambia, se cierran todas las sesiones |
 | `PYTHON_VERSION` | `3.12.7` |
 | `TZ` | `America/Argentina/Buenos_Aires` |
-
-Cada push a `main` redeploya solo y aplica las migraciones pendientes al arrancar.
-
-Para cargar los datos de ejemplo en Neon (opcional), desde tu máquina:
-
-```powershell
-$env:DATABASE_URL="postgresql://...neon..."; python -m scripts.seed
-```
-
-Para asignarte las entries creadas antes de que existieran usuarios:
-
-```powershell
-$env:DATABASE_URL="postgresql://...neon..."; python -m scripts.claim_entries <tu_usuario>
-```
-
-> El plan free de Render apaga el servicio después de ~15 min sin visitas; la primera visita después tarda ~1 minuto en despertar. Los datos no se pierden porque están en Neon.
 
 ## API
 
@@ -174,6 +211,8 @@ Parámetros de `GET /entries`:
 - [ ] Markdown completo en el contenido
 - [ ] Recuperar contraseña por email
 - [ ] Roles (admin) y moderación
+- [ ] Deploy automático a dev/prod con GitHub Actions
 - [x] Gestión de usuarios + JWT
 - [x] Migraciones con Alembic
 - [x] PostgreSQL (Neon) + deploy en Render
+- [x] Deploy en AWS con entornos de prueba y producción, HTTPS
